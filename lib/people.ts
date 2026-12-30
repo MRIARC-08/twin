@@ -52,3 +52,29 @@ export async function othersIn(matchId: string, meId: string, keys: string | str
     .filter((r: any) => !mine.has(r.browser_id ?? ''))
     .map((r: any) => ({ id: r.id, name: r.name, contact: r.contact }));
 }
+
+export type Activity = { typing: boolean; present: boolean };
+
+/**
+ * Whether anyone else in this match checked in recently, and whether they are
+ * typing right now. Rows from this person's own browsers are ignored, the same way
+ * they are ignored in othersIn.
+ */
+export async function activityIn(matchId: string, meId: string, keys: string | string[]): Promise<Activity> {
+  const sql = db();
+  const mine = new Set((Array.isArray(keys) ? keys : [keys]).filter((k) => k.length > 0));
+  const rows = await sql`
+    select id, browser_id, typing_at, last_seen from people
+    where match_id = ${matchId} and id <> ${meId}
+  `;
+  const others = (rows as any[]).filter((r) => !mine.has(r.browser_id ?? r.id));
+  const now = Date.now();
+  const fresh = (value: unknown, ms: number) => {
+    const t = value instanceof Date ? value.getTime() : typeof value === 'string' ? Date.parse(value) : NaN;
+    return Number.isFinite(t) && now - t < ms;
+  };
+  return {
+    typing: others.some((r) => fresh(r.typing_at, 4000)),
+    present: others.some((r) => fresh(r.last_seen, 10000)),
+  };
+}
