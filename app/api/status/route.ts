@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { hashToken } from '@/lib/codes';
-import { browserKey, othersIn } from '@/lib/people';
+import { activityIn, browserKey, othersIn } from '@/lib/people';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,7 +25,16 @@ export async function GET(req: Request) {
   const row: any = me[0];
   const key = browserKey(row);
 
+  // Every poll is also a heartbeat: it is how the other side knows this person is
+  // here. Writing only when the stamp is a few seconds old keeps a poll every two
+  // seconds from turning into a write every two seconds.
+  await sql`
+    update people set last_seen = now()
+    where id = ${row.id} and (last_seen is null or last_seen < now() - interval '4 seconds')
+  `;
+
   const others = await othersIn(row.match_id, row.id, key);
+  const activity = await activityIn(row.match_id, row.id, key);
 
   const messages = await sql`
     select m.id, m.person_id, m.body, m.created_at, p.browser_id from messages m
@@ -39,6 +48,8 @@ export async function GET(req: Request) {
     you: { id: row.id, name: row.name },
     matched: others.length > 0,
     others,
+    typing: activity.typing,
+    present: activity.present,
     messages: messages.map((m: any) => ({
       id: Number(m.id),
       // Anything written from this browser is yours, so it is labelled as yours
