@@ -1,14 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 
 type Person = { id: string; name: string; contact: string };
-type Msg = { id: number; personId: string; body: string; at: string };
 type Status = {
   you: { id: string; name: string };
   matched: boolean;
   others: Person[];
-  messages: Msg[];
 };
 
 const TOKEN_KEY = 'twin.token';
@@ -255,19 +254,15 @@ function TwinsFound({ count }: { count: number | null }) {
 }
 
 export default function Page() {
+  const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [contact, setContact] = useState('');
   const [status, setStatus] = useState<Status | null>(null);
-  const [messages, setMessages] = useState<Msg[]>([]);
-  const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [twins, setTwins] = useState<number | null>(null);
-  const [copied, setCopied] = useState(false);
-  const sinceRef = useRef(0);
-  const logRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -298,29 +293,29 @@ export default function Page() {
     };
   }, []);
 
-  const pull = useCallback(async (tk: string) => {
-    const res = await fetch(`/api/status?token=${encodeURIComponent(tk)}&since=${sinceRef.current}`, {
-      cache: 'no-store',
-    });
-    if (res.status === 404) {
-      window.localStorage.removeItem(TOKEN_KEY);
-      setToken(null);
-      setStatus(null);
-      setMessages([]);
-      return;
-    }
-    if (!res.ok) return;
-    const data: Status = await res.json();
-    setStatus(data);
-    if (data.messages.length) {
-      sinceRef.current = data.messages[data.messages.length - 1].id;
-      setMessages((prev) => {
-        const seen = new Set(prev.map((m) => m.id));
-        const fresh = data.messages.filter((m) => !seen.has(m.id));
-        return fresh.length ? [...prev, ...fresh] : prev;
-      });
-    }
-  }, []);
+  /**
+   * The home route owns joining and waiting. The moment this session has a twin,
+   * the conversation belongs to /room, so the home route hands over and stops.
+   */
+  const pull = useCallback(
+    async (tk: string) => {
+      const res = await fetch(`/api/status?token=${encodeURIComponent(tk)}`, { cache: 'no-store' });
+      if (res.status === 404) {
+        window.localStorage.removeItem(TOKEN_KEY);
+        setToken(null);
+        setStatus(null);
+        return;
+      }
+      if (!res.ok) return;
+      const data: Status = await res.json();
+      if (data.matched) {
+        router.replace('/room');
+        return;
+      }
+      setStatus(data);
+    },
+    [router],
+  );
 
   useEffect(() => {
     if (!token) return;
@@ -336,11 +331,6 @@ export default function Page() {
       window.clearInterval(id);
     };
   }, [token, pull]);
-
-  useEffect(() => {
-    const el = logRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages.length]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -371,9 +361,12 @@ export default function Page() {
       await rememberTokenFor(code, data.token);
       if (typeof data.code === 'string') await rememberTokenFor(data.code, data.token);
       if (typeof data.browserId === 'string') spreadId(data.browserId);
-      sinceRef.current = 0;
-      setMessages([]);
-      setStatus({ you: data.you, matched: data.matched, others: data.others, messages: [] });
+      if (data.matched) {
+        setToken(data.token);
+        router.replace('/room');
+        return;
+      }
+      setStatus({ you: data.you, matched: data.matched, others: data.others });
       setToken(data.token);
     } catch {
       setError('No connection. Check your internet and try again.');
@@ -382,56 +375,12 @@ export default function Page() {
     }
   }
 
-  async function send(e: React.FormEvent) {
-    e.preventDefault();
-    if (!token) return;
-    const body = draft.trim();
-    if (!body) return;
-    setError('');
-    setDraft('');
-    try {
-      const res = await fetch('/api/message', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ token, body }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        setError(data?.error ?? 'That message did not send.');
-        setDraft(body);
-        return;
-      }
-      await pull(token);
-    } catch {
-      setError('No connection. That message did not send.');
-      setDraft(body);
-    }
-  }
-
   function startOver() {
     window.localStorage.removeItem(TOKEN_KEY);
     setToken(null);
     setStatus(null);
-    setMessages([]);
     setError('');
-    sinceRef.current = 0;
   }
-
-  async function copyContact(value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    } catch {
-      setCopied(false);
-    }
-  }
-
-  const nameFor = (personId: string) => {
-    if (status && personId === status.you.id) return status.you.name || 'you';
-    const other = status?.others.find((o) => o.id === personId);
-    return other?.name || 'your twin';
-  };
 
   return (
     <div className="shell">
@@ -521,66 +470,15 @@ export default function Page() {
 
       {token && status?.matched && (
         <div className="stage">
+          <div className="dots" aria-hidden="true">
+            <i />
+            <i />
+          </div>
           <p className="eyebrow">matched</p>
           <h1>
             You found <em>each other</em>.
           </h1>
-          <p className="lede">
-            {status.others.length === 1
-              ? 'One other person in your batch had this code.'
-              : `${status.others.length} others in your batch had this code.`}
-          </p>
-
-          {status.others.map((person) => (
-            <div className="twin" key={person.id}>
-              <p className="name">{person.name || 'Someone from your batch'}</p>
-              {person.contact ? (
-                <div className="contact">
-                  <code>{person.contact}</code>
-                  <button className="copy" type="button" onClick={() => copyContact(person.contact)}>
-                    {copied ? 'copied' : 'copy'}
-                  </button>
-                </div>
-              ) : (
-                <div className="contact">
-                  <code>no contact left</code>
-                </div>
-              )}
-            </div>
-          ))}
-
-          <div className="chat">
-            <p className="eyebrow">say something</p>
-            <div className="log" ref={logRef}>
-              {messages.length === 0 ? (
-                <p className="empty">Nothing here yet. Say hi.</p>
-              ) : (
-                messages.map((m) => (
-                  <div className={m.personId === status.you.id ? 'msg mine' : 'msg'} key={m.id}>
-                    <p className="who">{nameFor(m.personId)}</p>
-                    <p>{m.body}</p>
-                  </div>
-                ))
-              )}
-            </div>
-            <form className="say" onSubmit={send}>
-              <input
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder="Say hi"
-                maxLength={500}
-                autoComplete="off"
-              />
-              <button type="submit" disabled={!draft.trim()}>
-                Send
-              </button>
-            </form>
-            {error && <p className="error">{error}</p>}
-          </div>
-
-          <button className="linkish" type="button" onClick={startOver}>
-            Not your code? start over
-          </button>
+          <p className="lede">Opening your room&hellip;</p>
         </div>
       )}
 
