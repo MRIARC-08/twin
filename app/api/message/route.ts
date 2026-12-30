@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { cleanText, hashToken } from '@/lib/codes';
+import { browserKey, othersIn } from '@/lib/people';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -22,17 +23,15 @@ export async function POST(req: Request) {
 
   const sql = db();
   const me = await sql`
-    select id, match_id from people where token_hash = ${hashToken(token)} limit 1
+    select id, match_id, browser_id from people where token_hash = ${hashToken(token)} limit 1
   `;
   if (!me.length) {
     return NextResponse.json({ error: 'That session is gone. Enter your code again.' }, { status: 404 });
   }
   const row: any = me[0];
 
-  const others = await sql`
-    select count(*)::int as n from people where match_id = ${row.match_id} and id <> ${row.id}
-  `;
-  if ((others[0]?.n ?? 0) === 0) {
+  const others = await othersIn(row.match_id, row.id, browserKey(row));
+  if (!others.length) {
     return NextResponse.json({ error: 'Nobody has matched with you yet.' }, { status: 403 });
   }
 
