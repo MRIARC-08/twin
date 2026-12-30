@@ -5,7 +5,15 @@ import { useRouter } from 'next/navigation';
 import { initials } from '@/lib/names';
 
 type Person = { id: string; name: string; contact: string; present: boolean; typing: boolean };
-type Msg = { id: number; personId: string; body: string; at: string };
+type Msg = {
+  id: number;
+  rev?: number;
+  personId: string;
+  body: string;
+  at: string;
+  edited?: boolean;
+  deleted?: boolean;
+};
 type Status = {
   you: { id: string; name: string; contact: string };
   matched: boolean;
@@ -42,6 +50,39 @@ function group(messages: Msg[], youId: string | undefined): Group[] {
 /** How many circles sit in the header before the count takes over. */
 const STACK = 3;
 
+type Part = { text: string; who?: string };
+
+function escapeRe(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * A tag is just "@" and the name of someone in this room, written into the message
+ * like any other words. Names are unique inside a match, so the name is the whole
+ * address and nothing has to be stored beside the text. Longest first, so a name
+ * that contains another one still matches whole.
+ */
+function splitTags(body: string, names: string[]): Part[] {
+  const known = Array.from(new Set(names.filter((n) => n.trim().length > 0)));
+  if (!known.length || !body.includes('@')) return [{ text: body }];
+  const pattern = new RegExp(`@(${known.sort((a, b) => b.length - a.length).map(escapeRe).join('|')})`, 'gi');
+  const parts: Part[] = [];
+  let last = 0;
+  for (const hit of body.matchAll(pattern)) {
+    const at = hit.index ?? 0;
+    if (at > last) parts.push({ text: body.slice(last, at) });
+    parts.push({ who: hit[1], text: hit[0] });
+    last = at + hit[0].length;
+  }
+  if (last < body.length) parts.push({ text: body.slice(last) });
+  return parts;
+}
+
+function shorten(value: string, max: number): string {
+  const text = value.trim();
+  return text.length > max ? `${text.slice(0, max).trimEnd()}…` : text;
+}
+
 export default function Room() {
   const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
@@ -52,9 +93,13 @@ export default function Room() {
   const [copied, setCopied] = useState('');
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
+  // The message whose actions are open, and the message being edited. One at a time.
+  const [menu, setMenu] = useState<Msg | null>(null);
+  const [editing, setEditing] = useState<Msg | null>(null);
   const sinceRef = useRef(0);
   const logRef = useRef<HTMLDivElement | null>(null);
   const typedAtRef = useRef(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   // The room opens on the session this browser already holds. No code, no name.
   useEffect(() => {
@@ -81,11 +126,14 @@ export default function Room() {
       const data: Status = await res.json();
       setStatus(data);
       if (data.messages.length) {
-        sinceRef.current = data.messages[data.messages.length - 1].id;
+        // The cursor is a revision, not a position: an edited or deleted message
+        // arrives here again and replaces the copy already on screen.
+        sinceRef.current = data.messages.reduce((top, m) => Math.max(top, m.rev ?? m.id), sinceRef.current);
         setMessages((prev) => {
-          const seen = new Set(prev.map((m) => m.id));
-          const fresh = data.messages.filter((m) => !seen.has(m.id));
-          return fresh.length ? [...prev, ...fresh] : prev;
+          const byId = new Map<number, Msg>();
+          prev.forEach((m) => byId.set(m.id, m));
+          data.messages.forEach((m) => byId.set(m.id, { ...(byId.get(m.id) ?? {}), ...m }));
+          return Array.from(byId.values()).sort((a, b) => a.id - b.id);
         });
       }
     },
@@ -111,15 +159,19 @@ export default function Room() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages.length, status?.typing]);
 
-  // Escape closes the list, the way a sheet should.
+  // Escape closes whatever is open, the way a sheet should.
   useEffect(() => {
-    if (!open) return;
+    if (!open && !menu && !editing) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      setMenu(null);
+      setEditing(null);
+      setDraft('');
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
+  }, [open, menu, editing]);
 
   /** Tell the other side someone is typing. At most once a second, whatever the keys. */
   function noteTyping() {
@@ -141,6 +193,35 @@ export default function Room() {
     const body = draft.trim();
     if (!body) return;
     setError('');
+
+    if (editing) {
+      if (body === editing.body) {
+        cancelEdit();
+        return;
+      }
+      const target = editing;
+      setDraft('');
+      try {
+        const res = await fetch('/api/message', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ token, id: target.id, body }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => null);
+          setError(data?.error ?? 'That edit did not save.');
+          setDraft(body);
+          return;
+        }
+        setEditing(null);
+        await pull(token);
+      } catch {
+        setError('No connection. That edit did not save.');
+        setDraft(body);
+      }
+      return;
+    }
+
     setDraft('');
     try {
       const res = await fetch('/api/message', {
@@ -161,6 +242,42 @@ export default function Room() {
     }
   }
 
+  function beginEdit(m: Msg) {
+    setMenu(null);
+    setError('');
+    setEditing(m);
+    setDraft(m.body);
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+  }
+
+  function cancelEdit() {
+    setEditing(null);
+    setDraft('');
+  }
+
+  async function remove(m: Msg, scope: 'me' | 'everyone') {
+    setMenu(null);
+    if (!token) return;
+    setError('');
+    try {
+      const res = await fetch('/api/message', {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token, id: m.id, scope }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        setError(data?.error ?? 'That message was not deleted.');
+        return;
+      }
+      if (editing?.id === m.id) cancelEdit();
+      if (scope === 'me') setMessages((prev) => prev.filter((x) => x.id !== m.id));
+      else await pull(token);
+    } catch {
+      setError('No connection. Nothing was deleted.');
+    }
+  }
+
   async function copyContact(id: string, value: string) {
     try {
       await navigator.clipboard.writeText(value);
@@ -177,6 +294,28 @@ export default function Room() {
     router.replace('/');
   }
 
+  /** Long press on a bubble, or a right click, opens its actions. */
+  function press(m: Msg) {
+    let timer: number | undefined;
+    const clear = () => {
+      if (timer) window.clearTimeout(timer);
+      timer = undefined;
+    };
+    return {
+      onPointerDown: () => {
+        clear();
+        timer = window.setTimeout(() => setMenu(m), 480);
+      },
+      onPointerUp: clear,
+      onPointerLeave: clear,
+      onPointerCancel: clear,
+      onContextMenu: (e: React.MouseEvent) => {
+        e.preventDefault();
+        setMenu(m);
+      },
+    };
+  }
+
   const others = status?.others ?? [];
   const you = status?.you;
   const names = others.map((o) => o.name || 'someone');
@@ -189,6 +328,17 @@ export default function Room() {
   const nameFor = (personId: string) => others.find((o) => o.id === personId)?.name || 'someone';
   const groups = group(messages, status?.you.id);
   const inRoom = 1 + others.length;
+  const tagNames = [...names, you?.name ?? ''].filter(Boolean);
+  const myName = (you?.name ?? '').toLowerCase();
+  // A trailing "@" is someone starting to tag: offer the room, without a popup that
+  // the two-second poll would keep redrawing.
+  const tagging = /(^|\s)@$/.test(draft);
+  const taggable = others.filter((o) => o.name);
+
+  function insertTag(name: string) {
+    setDraft((current) => `${current}${name} `);
+    inputRef.current?.focus();
+  }
 
   return (
     <div className="shell room">
@@ -264,12 +414,50 @@ export default function Room() {
         {groups.map((g) => (
           <div className={g.mine ? 'grp me' : 'grp them'} key={g.items[0].id}>
             {!g.mine && others.length > 1 && <p className="who">{nameFor(g.personId)}</p>}
-            {g.items.map((m) => (
-              <div className={g.mine ? 'msg mine' : 'msg'} key={m.id}>
-                <p className="tx">{m.body}</p>
-                <time>{clock(m.at)}</time>
-              </div>
-            ))}
+            {g.items.map((m) => {
+              const parts = m.deleted ? [] : splitTags(m.body, tagNames);
+              const tagged = parts.some((p) => p.who && p.who.toLowerCase() === myName);
+              return (
+                <div
+                  className={
+                    m.deleted ? (g.mine ? 'msg mine gone' : 'msg gone') : g.mine ? 'msg mine' : 'msg'
+                  }
+                  key={m.id}
+                  {...press(m)}
+                >
+                  {m.deleted ? (
+                    <p className="tx gone">{g.mine ? 'you deleted this message' : 'this message was deleted'}</p>
+                  ) : (
+                    <p className="tx">
+                      {parts.map((p, i) =>
+                        p.who ? (
+                          <mark className={p.who.toLowerCase() === myName ? 'mention mine' : 'mention'} key={i}>
+                            {p.text}
+                          </mark>
+                        ) : (
+                          <span key={i}>{p.text}</span>
+                        ),
+                      )}
+                    </p>
+                  )}
+                  <span className="meta">
+                    {tagged && <span className="for-you">for you</span>}
+                    {m.edited && <span className="ed">edited</span>}
+                    <time>{clock(m.at)}</time>
+                  </span>
+                  {!m.deleted && (
+                    <button
+                      className="more"
+                      type="button"
+                      aria-label="Message actions"
+                      onClick={() => setMenu(m)}
+                    >
+                      ···
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
         ))}
 
@@ -287,19 +475,41 @@ export default function Room() {
         )}
       </div>
 
+      {editing && (
+        <div className="editing">
+          <span className="lbl">editing</span>
+          <p className="txt">{shorten(editing.body, 70)}</p>
+          <button className="linkish" type="button" onClick={cancelEdit}>
+            cancel
+          </button>
+        </div>
+      )}
+
+      {tagging && taggable.length > 0 && !editing && (
+        <div className="tagbar" aria-label="Tag someone">
+          <span className="lbl">tag</span>
+          {taggable.map((p) => (
+            <button className="tagchip" type="button" key={p.id} onClick={() => insertTag(p.name)}>
+              {p.name}
+            </button>
+          ))}
+        </div>
+      )}
+
       <form className="say" onSubmit={send}>
         <input
+          ref={inputRef}
           value={draft}
           onChange={(e) => {
             setDraft(e.target.value);
             if (e.target.value) noteTyping();
           }}
-          placeholder="Message"
+          placeholder={editing ? 'Edit message' : 'Message'}
           maxLength={500}
           autoComplete="off"
-          aria-label="Message"
+          aria-label={editing ? 'Edit message' : 'Message'}
         />
-        <button type="submit" disabled={!draft.trim()} aria-label="Send">
+        <button type="submit" disabled={!draft.trim()} aria-label={editing ? 'Save' : 'Send'}>
           <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true">
             <path d="M6.5 11V2M6.5 2 2.6 5.9M6.5 2l3.9 3.9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
@@ -307,6 +517,47 @@ export default function Room() {
       </form>
 
       {error && <p className="error room-error">{error}</p>}
+
+      {menu && (
+        <div className="sheet-wrap">
+          <button className="scrim" type="button" aria-label="Close" onClick={() => setMenu(null)} />
+          <div className="sheet acts" role="dialog" aria-modal="true" aria-label="Message actions">
+            <p className="sheet-head">
+              <span>message</span>
+              <button className="linkish" type="button" onClick={() => setMenu(null)}>
+                close
+              </button>
+            </p>
+            <p className="quote">{menu.deleted ? 'deleted message' : shorten(menu.body, 110)}</p>
+            <ul className="options">
+              {menu.personId === you?.id && (
+                <li>
+                  <button type="button" onClick={() => beginEdit(menu)}>
+                    edit
+                  </button>
+                </li>
+              )}
+              <li>
+                <button type="button" onClick={() => remove(menu, 'me')}>
+                  delete for me
+                </button>
+              </li>
+              {menu.personId === you?.id && (
+                <li>
+                  <button className="danger" type="button" onClick={() => remove(menu, 'everyone')}>
+                    delete for everyone
+                  </button>
+                </li>
+              )}
+            </ul>
+            <p className="fine">
+              {menu.personId === you?.id
+                ? 'delete for me hides it here; delete for everyone leaves a gap in the room for both of you.'
+                : 'delete for me hides it on this screen. It stays for everyone else.'}
+            </p>
+          </div>
+        </div>
+      )}
 
       {open && (
         <div className="sheet-wrap">
