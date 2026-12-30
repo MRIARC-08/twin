@@ -61,9 +61,14 @@ function rememberId(value: string) {
 function TwinsFound({ count }: { count: number | null }) {
   if (!count || count < 1) return null;
   return (
-    <p className="twins">
-      {count} {count === 1 ? 'twin' : 'twins'} found so far
-    </p>
+    <div className="twins">
+      <span className="count">{count}</span>
+      <span className="label">
+        {count === 1 ? 'twin' : 'twins'}
+        <br />
+        found so far
+      </span>
+    </div>
   );
 }
 
