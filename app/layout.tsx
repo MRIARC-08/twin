@@ -14,9 +14,15 @@ const sans = Inter_Tight({
   variable: '--font-sans',
 });
 
+const title = "Find your Newton's twin";
+const description =
+  'Paste the twin code from your Newton School wrap. When someone else pastes the same one, you both find out.';
+
 export const metadata: Metadata = {
-  title: 'twin',
-  description: 'Paste the twin code from your Newton School wrap. When someone else pastes the same one, you both find out.',
+  title,
+  description,
+  openGraph: { title, description, type: 'website' },
+  twitter: { card: 'summary', title, description },
 };
 
 export const viewport: Viewport = {
