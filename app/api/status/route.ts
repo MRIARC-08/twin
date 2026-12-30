@@ -27,12 +27,10 @@ export async function GET(req: Request) {
 
   const others = await othersIn(row.match_id, row.id, key);
 
-  // Messages written from this same browser are yours, not your twin's.
   const messages = await sql`
-    select m.id, m.person_id, m.body, m.created_at from messages m
+    select m.id, m.person_id, m.body, m.created_at, p.browser_id from messages m
     join people p on p.id = m.person_id
     where m.match_id = ${row.match_id} and m.id > ${since}
-      and coalesce(p.browser_id, '') <> ${key}
     order by m.id asc
     limit 200
   `;
@@ -43,7 +41,9 @@ export async function GET(req: Request) {
     others,
     messages: messages.map((m: any) => ({
       id: Number(m.id),
-      personId: m.person_id,
+      // Anything written from this browser is yours, so it is labelled as yours
+      // rather than as someone else talking to you.
+      personId: (m.browser_id || m.person_id) === key ? row.id : m.person_id,
       body: m.body,
       at: m.created_at,
     })),
