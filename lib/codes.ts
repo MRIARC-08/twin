@@ -21,6 +21,10 @@ export function hashIp(ip: string): string {
   return createHash('sha256').update(`ip:${PEPPER}:${ip}`).digest('hex');
 }
 
+export function hashBrowserId(browserId: string): string {
+  return createHash('sha256').update(`browser:${PEPPER}:${browserId}`).digest('hex');
+}
+
 export function newToken(): string {
   return randomBytes(24).toString('base64url');
 }
