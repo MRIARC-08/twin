@@ -15,9 +15,17 @@ const TOKEN_KEY = 'twin.token';
 const CODE_KEY = 'twin.code';
 const TOKENS_KEY = 'twin.tokens';
 const BROWSER_KEY = 'twin.browser';
+const ID_COOKIE = 'twin_id';
+const TOKENS_COOKIE = 'twin_tokens';
+const IDB_NAME = 'twin';
+const IDB_STORE = 'identity';
 const ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+const YEAR_SECONDS = 60 * 60 * 24 * 365;
 
 let rememberedId = '';
+let identityPromise: Promise<string> | null = null;
+let tokensPromise: Promise<Record<string, string>> | null = null;
+let tokenMap: Record<string, string> | null = null;
 
 function randomId(): string {
   const bytes = new Uint8Array(16);
@@ -26,36 +34,127 @@ function randomId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/**
- * One id per browser, kept across reloads and across start over: it is how the app
- * knows a second visit is still you rather than a new person.
- */
-function browserId(): string {
-  if (rememberedId) return rememberedId;
+/* ---- the three stores: a first-party cookie, localStorage, IndexedDB ---- */
+
+function readCookie(name: string): string {
   try {
-    const saved = window.localStorage.getItem(BROWSER_KEY);
-    if (saved && ID_PATTERN.test(saved)) {
-      rememberedId = saved;
-      return saved;
+    const all = document.cookie ? document.cookie.split(';') : [];
+    for (const part of all) {
+      const eq = part.indexOf('=');
+      if (eq < 0) continue;
+      if (part.slice(0, eq).trim() === name) return decodeURIComponent(part.slice(eq + 1).trim());
     }
-    const fresh = randomId();
-    window.localStorage.setItem(BROWSER_KEY, fresh);
-    rememberedId = fresh;
-    return fresh;
   } catch {
-    rememberedId = randomId();
-    return rememberedId;
+    // Cookies blocked: the other two stores still hold it.
+  }
+  return '';
+}
+
+function writeCookie(name: string, value: string) {
+  try {
+    const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `${name}=${encodeURIComponent(value)}; Max-Age=${YEAR_SECONDS}; Path=/; SameSite=Lax${secure}`;
+  } catch {
+    // Cookies blocked: the other two stores still hold it.
   }
 }
 
-function rememberId(value: string) {
-  if (!ID_PATTERN.test(value)) return;
-  rememberedId = value;
+function readLocal(key: string): string {
   try {
-    window.localStorage.setItem(BROWSER_KEY, value);
+    return window.localStorage.getItem(key) ?? '';
   } catch {
-    // Private mode with storage blocked: the id still holds for this page.
+    return '';
   }
+}
+
+function writeLocal(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Private mode with storage blocked: the other two stores still hold it.
+  }
+}
+
+function idbOpen(): Promise<IDBDatabase | null> {
+  return new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === 'undefined') {
+        resolve(null);
+        return;
+      }
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function readIdb(key: string): Promise<string> {
+  const db = await idbOpen();
+  if (!db) return '';
+  return new Promise((resolve) => {
+    try {
+      const req = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => resolve(typeof req.result === 'string' ? req.result : '');
+      req.onerror = () => resolve('');
+    } catch {
+      resolve('');
+    }
+  });
+}
+
+async function writeIdb(key: string, value: string): Promise<void> {
+  const db = await idbOpen();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(value, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+/** Write the id to all three stores, so whichever one survives can bring back the others. */
+function spreadId(id: string) {
+  if (!ID_PATTERN.test(id)) return;
+  rememberedId = id;
+  writeLocal(BROWSER_KEY, id);
+  writeCookie(ID_COOKIE, id);
+  void writeIdb('browser', id);
+}
+
+/**
+ * One id per browser, kept across reloads and across start over: it is how the app
+ * knows a second visit is still you rather than a new person. It is held in three
+ * places at once and whichever one is still there when the page loads re-seeds the
+ * other two, so losing one store costs nothing. A new id is only minted when all
+ * three are empty.
+ */
+async function resolveIdentity(): Promise<string> {
+  if (rememberedId) return rememberedId;
+  const found = [readCookie(ID_COOKIE), readLocal(BROWSER_KEY), await readIdb('browser')].find((value) =>
+    ID_PATTERN.test(value),
+  );
+  const id = found ?? randomId();
+  spreadId(id);
+  return id;
+}
+
+function ensureIdentity(): Promise<string> {
+  if (!identityPromise) identityPromise = resolveIdentity();
+  return identityPromise;
 }
 
 /** The same normalisation the field uses, so a code always maps to one entry. */
@@ -63,15 +162,8 @@ function codeKey(code: string): string {
   return code.replace(/\s+/g, '').toUpperCase();
 }
 
-/**
- * The token this browser was given for a code, kept after start over. It is how a
- * row written before browser ids existed is still known to be yours, rather than
- * someone you matched with.
- */
-function savedTokens(): Record<string, string> {
+function parseTokens(raw: string): Record<string, string> {
   try {
-    const raw = window.localStorage.getItem(TOKENS_KEY);
-    if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return {};
     const out: Record<string, string> = {};
@@ -85,22 +177,66 @@ function savedTokens(): Record<string, string> {
   }
 }
 
-function savedTokenFor(code: string): string {
-  const key = codeKey(code);
-  if (!key) return '';
-  return savedTokens()[key] ?? '';
+async function saveTokens(tokens: Record<string, string>) {
+  tokenMap = tokens;
+  const raw = JSON.stringify(tokens);
+  writeLocal(TOKENS_KEY, raw);
+  // A cookie this size is near the per-site limit, so the other two stores carry it.
+  if (raw.length < 3500) writeCookie(TOKENS_COOKIE, raw);
+  await writeIdb('tokens', raw);
 }
 
-function rememberTokenFor(code: string, token: string) {
+/**
+ * The token this browser was given for a code, kept after start over. It is how a
+ * row written before browser ids existed is still known to be yours, rather than
+ * someone you matched with. Same three stores as the id, healed the same way.
+ */
+async function resolveTokens(): Promise<Record<string, string>> {
+  if (tokenMap) return tokenMap;
+  const merged: Record<string, string> = {};
+  const sources = [readCookie(TOKENS_COOKIE), readLocal(TOKENS_KEY), await readIdb('tokens')];
+  sources.forEach((raw) => {
+    const found = parseTokens(raw);
+    Object.keys(found).forEach((key) => {
+      if (!merged[key]) merged[key] = found[key];
+    });
+  });
+  await saveTokens(merged);
+  return merged;
+}
+
+function ensureTokens(): Promise<Record<string, string>> {
+  if (!tokensPromise) tokensPromise = resolveTokens();
+  return tokensPromise;
+}
+
+async function currentTokens(): Promise<Record<string, string>> {
+  if (tokenMap) return tokenMap;
+  return ensureTokens();
+}
+
+/**
+ * A session saved before this browser kept one token per code still names the row it
+ * held, so carry it across before anything clears it.
+ */
+function seedTokensFromSession() {
+  const heldToken = readLocal(TOKEN_KEY);
+  const heldCode = readLocal(CODE_KEY);
+  if (!heldToken || !heldCode) return;
+  const key = codeKey(heldCode);
+  if (!key) return;
+  const merged = parseTokens(readLocal(TOKENS_KEY));
+  if (merged[key]) return;
+  merged[key] = heldToken;
+  writeLocal(TOKENS_KEY, JSON.stringify(merged));
+}
+
+async function rememberTokenFor(code: string, token: string) {
   const key = codeKey(code);
   if (!key || !token) return;
-  try {
-    const tokens = savedTokens();
-    tokens[key] = token;
-    window.localStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
-  } catch {
-    // Private mode with storage blocked: the session token alone still works.
-  }
+  const tokens = { ...(await currentTokens()) };
+  tokens[key] = token;
+  await saveTokens(tokens);
 }
 
 /** The one honest number: pairs that have actually found each other. Nothing at all below one. */
@@ -135,11 +271,7 @@ export default function Page() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    // A session saved before this browser started keeping one token per code still
-    // says which row this browser held, so carry it over before anything clears it.
-    const heldToken = window.localStorage.getItem(TOKEN_KEY);
-    const heldCode = window.localStorage.getItem(CODE_KEY);
-    if (heldToken && heldCode) rememberTokenFor(heldCode, heldToken);
+    seedTokensFromSession();
     if (params.get('new') === '1') {
       window.localStorage.removeItem(TOKEN_KEY);
       window.localStorage.removeItem(CODE_KEY);
@@ -147,6 +279,10 @@ export default function Page() {
     setCode(window.localStorage.getItem(CODE_KEY) ?? '');
     const saved = window.localStorage.getItem(TOKEN_KEY);
     if (saved) setToken(saved);
+    // Read the identity and the tokens on load and write every copy back, so a store
+    // that was lost on this device is re-seeded before anything else happens.
+    void ensureIdentity();
+    void currentTokens();
   }, []);
 
   useEffect(() => {
@@ -212,6 +348,8 @@ export default function Page() {
     setError('');
     setBusy(true);
     try {
+      const id = await ensureIdentity();
+      const tokens = await currentTokens();
       const res = await fetch('/api/join', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -219,8 +357,8 @@ export default function Page() {
           code,
           name,
           contact,
-          browserId: browserId(),
-          token: savedTokenFor(code),
+          browserId: id,
+          token: tokens[codeKey(code)] ?? '',
         }),
       });
       const data = await res.json();
@@ -230,9 +368,9 @@ export default function Page() {
       }
       window.localStorage.setItem(TOKEN_KEY, data.token);
       window.localStorage.setItem(CODE_KEY, typeof data.code === 'string' ? data.code : codeKey(code));
-      rememberTokenFor(code, data.token);
-      if (typeof data.code === 'string') rememberTokenFor(data.code, data.token);
-      if (typeof data.browserId === 'string') rememberId(data.browserId);
+      await rememberTokenFor(code, data.token);
+      if (typeof data.code === 'string') await rememberTokenFor(data.code, data.token);
+      if (typeof data.browserId === 'string') spreadId(data.browserId);
       sinceRef.current = 0;
       setMessages([]);
       setStatus({ you: data.you, matched: data.matched, others: data.others, messages: [] });
