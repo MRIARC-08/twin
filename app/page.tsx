@@ -57,6 +57,16 @@ function rememberId(value: string) {
   }
 }
 
+/** The one honest number: pairs that have actually found each other. Nothing at all below one. */
+function TwinsFound({ count }: { count: number | null }) {
+  if (!count || count < 1) return null;
+  return (
+    <p className="twins">
+      {count} {count === 1 ? 'twin' : 'twins'} found so far
+    </p>
+  );
+}
+
 export default function Page() {
   const [token, setToken] = useState<string | null>(null);
   const [code, setCode] = useState('');
@@ -67,6 +77,7 @@ export default function Page() {
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [twins, setTwins] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const sinceRef = useRef(0);
   const logRef = useRef<HTMLDivElement | null>(null);
@@ -80,6 +91,19 @@ export default function Page() {
     setCode(window.localStorage.getItem(CODE_KEY) ?? '');
     const saved = window.localStorage.getItem(TOKEN_KEY);
     if (saved) setToken(saved);
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/count', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (alive && data && typeof data.twins === 'number') setTwins(data.twins);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const pull = useCallback(async (tk: string) => {
@@ -224,6 +248,8 @@ export default function Page() {
             same code comes in from the other side, you both get told.
           </p>
 
+          <TwinsFound count={twins} />
+
           <form className="join" onSubmit={submit}>
             <label className="field code">
               <span>Your twin code</span>
@@ -284,6 +310,7 @@ export default function Page() {
             Nothing yet. Leave this tab open &mdash; it checks every couple of seconds, and it will
             change on its own the second the other side shows up.
           </p>
+          <TwinsFound count={twins} />
           <button className="linkish" type="button" onClick={startOver}>
             Wrong code? start over
           </button>
