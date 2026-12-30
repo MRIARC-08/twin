@@ -13,6 +13,49 @@ type Status = {
 
 const TOKEN_KEY = 'twin.token';
 const CODE_KEY = 'twin.code';
+const BROWSER_KEY = 'twin.browser';
+const ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+
+let rememberedId = '';
+
+function randomId(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * One id per browser, kept across reloads and across start over: it is how the app
+ * knows a second visit is still you rather than a new person.
+ */
+function browserId(): string {
+  if (rememberedId) return rememberedId;
+  try {
+    const saved = window.localStorage.getItem(BROWSER_KEY);
+    if (saved && ID_PATTERN.test(saved)) {
+      rememberedId = saved;
+      return saved;
+    }
+    const fresh = randomId();
+    window.localStorage.setItem(BROWSER_KEY, fresh);
+    rememberedId = fresh;
+    return fresh;
+  } catch {
+    rememberedId = randomId();
+    return rememberedId;
+  }
+}
+
+function rememberId(value: string) {
+  if (!ID_PATTERN.test(value)) return;
+  rememberedId = value;
+  try {
+    window.localStorage.setItem(BROWSER_KEY, value);
+  } catch {
+    // Private mode with storage blocked: the id still holds for this page.
+  }
+}
 
 export default function Page() {
   const [token, setToken] = useState<string | null>(null);
@@ -92,7 +135,7 @@ export default function Page() {
       const res = await fetch('/api/join', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ code, name, contact }),
+        body: JSON.stringify({ code, name, contact, browserId: browserId() }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -101,6 +144,7 @@ export default function Page() {
       }
       window.localStorage.setItem(TOKEN_KEY, data.token);
       window.localStorage.setItem(CODE_KEY, code.trim().toUpperCase());
+      if (typeof data.browserId === 'string') rememberId(data.browserId);
       sinceRef.current = 0;
       setMessages([]);
       setStatus({ you: data.you, matched: data.matched, others: data.others, messages: [] });
