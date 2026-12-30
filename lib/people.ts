@@ -29,23 +29,26 @@ export function browserKey(row: { id: string; browser_id?: string | null }): str
 export type Person = { id: string; name: string; contact: string };
 
 /**
- * Everyone in this match other than this browser, one entry per browser. A second
- * row from the same browser is the same person, so it neither counts as a match
- * nor shows up twice in the list.
+ * Everyone in this match other than this person, one entry per browser. A second
+ * row from the same browser is the same person, and so is a row this browser
+ * already held for this code before browser ids existed, so neither counts as a
+ * match nor shows up twice in the list.
  */
-export async function othersIn(matchId: string, meId: string, key: string): Promise<Person[]> {
+export async function othersIn(matchId: string, meId: string, keys: string | string[]): Promise<Person[]> {
   const sql = db();
+  const mine = new Set((Array.isArray(keys) ? keys : [keys]).filter((k) => k.length > 0));
   const rows = await sql`
-    select id, name, contact from (
-      select distinct on (coalesce(browser_id, id::text)) id, name, contact, created_at
+    select id, name, contact, browser_id from (
+      select distinct on (coalesce(browser_id, id::text)) id, name, contact, browser_id, created_at
       from people
       where match_id = ${matchId}
         and id <> ${meId}
-        and coalesce(browser_id, '') <> ${key}
       order by coalesce(browser_id, id::text), created_at asc
     ) one_per_browser
     order by created_at asc
     limit 50
   `;
-  return rows.map((r: any) => ({ id: r.id, name: r.name, contact: r.contact }));
+  return rows
+    .filter((r: any) => !mine.has(r.browser_id ?? ''))
+    .map((r: any) => ({ id: r.id, name: r.name, contact: r.contact }));
 }
