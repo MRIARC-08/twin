@@ -23,6 +23,8 @@ const statements = [
      created_at timestamptz not null default now()
    )`,
   `alter table people add column if not exists browser_id text`,
+  `alter table people add column if not exists typing_at timestamptz`,
+  `alter table people add column if not exists last_seen timestamptz`,
   `create index if not exists people_match_idx on people (match_id)`,
   `create index if not exists people_browser_idx on people (match_id, browser_id)`,
   `create table if not exists messages (
