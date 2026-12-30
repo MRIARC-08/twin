@@ -1,6 +1,15 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { cleanText, hashCode, hashBrowserId, hashIp, hashToken, newToken, normalizeCode } from '@/lib/codes';
+import {
+  cleanText,
+  cleanToken,
+  hashCode,
+  hashBrowserId,
+  hashIp,
+  hashToken,
+  newToken,
+  normalizeCode,
+} from '@/lib/codes';
 import { cleanBrowserId, newBrowserId, othersIn } from '@/lib/people';
 
 export const runtime = 'nodejs';
@@ -28,6 +37,9 @@ export async function POST(req: Request) {
   const contact = cleanText(body?.contact, 120);
   // The browser's own id, so the same browser joining twice stays one person.
   const browserId = cleanBrowserId(body?.browserId) || newBrowserId();
+  // The token this browser was given for this code last time, sent back on a later
+  // join. It is what recognises a row written before browser ids existed.
+  const rememberedToken = cleanToken(body?.token);
   const sql = db();
   const ip = hashIp((req.headers.get('x-forwarded-for') ?? 'local').split(',')[0].trim());
   const browser = hashBrowserId(browserId);
@@ -54,39 +66,67 @@ export async function POST(req: Request) {
     `;
     const matchId = matchRows[0].id as string;
 
+    // The row this browser already holds for this code, by the token it kept from
+    // last time. Only counts when it belongs to this same code.
+    const remembered = rememberedToken
+      ? await sql`
+          select id, match_id, browser_id from people
+          where token_hash = ${hashToken(rememberedToken)}
+          limit 1
+        `
+      : [];
+
     // This browser has already joined with this code: hand back the row it
     // already had instead of making a second one.
-    const existing = await sql`
-      select id from people
-      where match_id = ${matchId} and browser_id = ${browserId}
-      order by created_at asc
-      limit 1
-    `;
+    const existing = remembered.length && remembered[0].match_id === matchId
+      ? []
+      : await sql`
+          select id from people
+          where match_id = ${matchId} and browser_id = ${browserId}
+          order by created_at asc
+          limit 1
+        `;
 
-    let meId: string;
-    if (existing.length) {
+    const reuseId: string | null =
+      (remembered.length && remembered[0].match_id === matchId ? (remembered[0].id as string) : null) ??
+      (existing.length ? (existing[0].id as string) : null);
+
+    let me: any;
+    if (reuseId) {
+      // A row with no browser id yet is this browser's row: it gets the id now, so
+      // the next visit is recognised without needing the token again. A field left
+      // blank on a rejoin keeps whatever the row already said.
       const updated = await sql`
         update people
-        set name = ${name}, contact = ${contact}, token_hash = ${hashToken(token)}
-        where id = ${existing[0].id}
-        returning id
+        set name = case when ${name} <> '' then ${name} else name end,
+            contact = case when ${contact} <> '' then ${contact} else contact end,
+            browser_id = coalesce(browser_id, ${browserId}),
+            token_hash = ${hashToken(token)}
+        where id = ${reuseId}
+        returning id, name, contact, browser_id
       `;
-      meId = updated[0].id as string;
+      me = updated[0];
     } else {
-      const me = await sql`
+      const inserted = await sql`
         insert into people (match_id, name, contact, token_hash, browser_id)
         values (${matchId}, ${name}, ${contact}, ${hashToken(token)}, ${browserId})
-        returning id
+        returning id, name, contact, browser_id
       `;
-      meId = me[0].id as string;
+      me = inserted[0];
     }
 
-    const others = await othersIn(matchId, meId, browserId);
+    // Both ids this person is known by: the browser's own, and whatever the row
+    // carried before this visit.
+    const keys = [browserId];
+    if (me.browser_id && me.browser_id !== browserId) keys.push(me.browser_id as string);
+
+    const others = await othersIn(matchId, me.id as string, keys);
 
     return NextResponse.json({
       token,
+      code,
       browserId,
-      you: { id: meId, name, contact },
+      you: { id: me.id, name: me.name, contact: me.contact },
       others,
       matched: others.length > 0,
     });
