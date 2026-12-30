@@ -25,6 +25,18 @@ export function hashBrowserId(browserId: string): string {
   return createHash('sha256').update(`browser:${PEPPER}:${browserId}`).digest('hex');
 }
 
+/**
+ * A session token, as the client sends it back on a later join. Only the shape is
+ * checked here; whether it names a row is the database's answer.
+ */
+const TOKEN = /^[A-Za-z0-9_-]{16,128}$/;
+
+export function cleanToken(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const candidate = value.trim();
+  return TOKEN.test(candidate) ? candidate : '';
+}
+
 export function newToken(): string {
   return randomBytes(24).toString('base64url');
 }
