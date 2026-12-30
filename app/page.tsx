@@ -282,14 +282,13 @@ export default function Page() {
             </label>
 
             <label className="field">
-              <span>How to reach you</span>
+              <span>Instagram or phone</span>
               <input
                 value={contact}
                 onChange={(e) => setContact(e.target.value)}
-                placeholder="Instagram, phone, anything"
+                placeholder="optional"
                 maxLength={120}
               />
-              <small className="hint">Only your twin sees this, once you have matched. Leave it blank if you would rather not.</small>
             </label>
 
             <button className="go" type="submit" disabled={busy || code.trim().length < 3}>
