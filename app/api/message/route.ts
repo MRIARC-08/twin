@@ -49,5 +49,9 @@ export async function POST(req: Request) {
     returning id
   `;
 
+  // Sending ends the typing state: without this the dots would hang under a message
+  // that has already arrived.
+  await sql`update people set typing_at = null where id = ${row.id}`;
+
   return NextResponse.json({ ok: true, id: Number(inserted[0].id) });
 }
