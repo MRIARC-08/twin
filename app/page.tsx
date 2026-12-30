@@ -13,6 +13,7 @@ type Status = {
 
 const TOKEN_KEY = 'twin.token';
 const CODE_KEY = 'twin.code';
+const TOKENS_KEY = 'twin.tokens';
 const BROWSER_KEY = 'twin.browser';
 const ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
@@ -57,6 +58,51 @@ function rememberId(value: string) {
   }
 }
 
+/** The same normalisation the field uses, so a code always maps to one entry. */
+function codeKey(code: string): string {
+  return code.replace(/\s+/g, '').toUpperCase();
+}
+
+/**
+ * The token this browser was given for a code, kept after start over. It is how a
+ * row written before browser ids existed is still known to be yours, rather than
+ * someone you matched with.
+ */
+function savedTokens(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(TOKENS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, string> = {};
+    Object.keys(parsed).forEach((key) => {
+      const value = (parsed as Record<string, unknown>)[key];
+      if (typeof value === 'string' && value) out[key] = value;
+    });
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function savedTokenFor(code: string): string {
+  const key = codeKey(code);
+  if (!key) return '';
+  return savedTokens()[key] ?? '';
+}
+
+function rememberTokenFor(code: string, token: string) {
+  const key = codeKey(code);
+  if (!key || !token) return;
+  try {
+    const tokens = savedTokens();
+    tokens[key] = token;
+    window.localStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
+  } catch {
+    // Private mode with storage blocked: the session token alone still works.
+  }
+}
+
 /** The one honest number: pairs that have actually found each other. Nothing at all below one. */
 function TwinsFound({ count }: { count: number | null }) {
   if (!count || count < 1) return null;
@@ -89,6 +135,11 @@ export default function Page() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    // A session saved before this browser started keeping one token per code still
+    // says which row this browser held, so carry it over before anything clears it.
+    const heldToken = window.localStorage.getItem(TOKEN_KEY);
+    const heldCode = window.localStorage.getItem(CODE_KEY);
+    if (heldToken && heldCode) rememberTokenFor(heldCode, heldToken);
     if (params.get('new') === '1') {
       window.localStorage.removeItem(TOKEN_KEY);
       window.localStorage.removeItem(CODE_KEY);
@@ -164,7 +215,13 @@ export default function Page() {
       const res = await fetch('/api/join', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ code, name, contact, browserId: browserId() }),
+        body: JSON.stringify({
+          code,
+          name,
+          contact,
+          browserId: browserId(),
+          token: savedTokenFor(code),
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -172,7 +229,9 @@ export default function Page() {
         return;
       }
       window.localStorage.setItem(TOKEN_KEY, data.token);
-      window.localStorage.setItem(CODE_KEY, code.trim().toUpperCase());
+      window.localStorage.setItem(CODE_KEY, typeof data.code === 'string' ? data.code : codeKey(code));
+      rememberTokenFor(code, data.token);
+      if (typeof data.code === 'string') rememberTokenFor(data.code, data.token);
       if (typeof data.browserId === 'string') rememberId(data.browserId);
       sinceRef.current = 0;
       setMessages([]);
@@ -282,7 +341,7 @@ export default function Page() {
             </label>
 
             <label className="field">
-              <span>Instagram or phone</span>
+              <span>Contact</span>
               <input
                 value={contact}
                 onChange={(e) => setContact(e.target.value)}
