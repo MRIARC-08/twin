@@ -9,7 +9,11 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const token = url.searchParams.get('token') ?? '';
-  const since = Number(url.searchParams.get('since') ?? '0') || 0;
+  // The cursor is the message's revision, not its id: an edit or a delete bumps the
+  // revision of a message that already exists, and that is how the change reaches
+  // the other side on the next poll instead of waiting for a reload. For a message
+  // that has never been touched the two numbers are the same.
+  const since = Math.max(0, Number(url.searchParams.get('since') ?? '0') || 0);
 
   if (!token) {
     return NextResponse.json({ error: 'No session.' }, { status: 400 });
@@ -36,10 +40,15 @@ export async function GET(req: Request) {
   const others = await othersIn(row.match_id, row.id, key);
 
   const messages = await sql`
-    select m.id, m.person_id, m.body, m.created_at, p.browser_id from messages m
+    select m.id, m.person_id, m.body, m.created_at, m.edited_at, m.deleted_at, m.rev, p.browser_id
+    from messages m
     join people p on p.id = m.person_id
-    where m.match_id = ${row.match_id} and m.id > ${since}
-    order by m.id asc
+    where m.match_id = ${row.match_id}
+      and m.rev > ${since}
+      and not exists (
+        select 1 from message_hides h where h.message_id = m.id and h.person_id = ${row.id}
+      )
+    order by m.rev asc
     limit 200
   `;
 
@@ -60,10 +69,15 @@ export async function GET(req: Request) {
     present: others.some((o) => o.present),
     messages: messages.map((m: any) => ({
       id: Number(m.id),
+      rev: Number(m.rev),
       // Anything written from this browser is yours, so it is labelled as yours
       // rather than as someone else talking to you.
       personId: (m.browser_id || m.person_id) === key ? row.id : m.person_id,
-      body: m.body,
+      // A message deleted for everyone keeps its text in the database and loses it
+      // on the way out: the room draws the gap, nobody reads what was withdrawn.
+      body: m.deleted_at ? '' : m.body,
+      edited: !!m.edited_at,
+      deleted: !!m.deleted_at,
       at: m.created_at,
     })),
   });
