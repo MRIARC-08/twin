@@ -54,18 +54,39 @@ export async function POST(req: Request) {
     `;
     const matchId = matchRows[0].id as string;
 
-    const me = await sql`
-      insert into people (match_id, name, contact, token_hash, browser_id)
-      values (${matchId}, ${name}, ${contact}, ${hashToken(token)}, ${browserId})
-      returning id
+    // This browser has already joined with this code: hand back the row it
+    // already had instead of making a second one.
+    const existing = await sql`
+      select id from people
+      where match_id = ${matchId} and browser_id = ${browserId}
+      order by created_at asc
+      limit 1
     `;
 
-    const others = await othersIn(matchId, me[0].id as string, browserId);
+    let meId: string;
+    if (existing.length) {
+      const updated = await sql`
+        update people
+        set name = ${name}, contact = ${contact}, token_hash = ${hashToken(token)}
+        where id = ${existing[0].id}
+        returning id
+      `;
+      meId = updated[0].id as string;
+    } else {
+      const me = await sql`
+        insert into people (match_id, name, contact, token_hash, browser_id)
+        values (${matchId}, ${name}, ${contact}, ${hashToken(token)}, ${browserId})
+        returning id
+      `;
+      meId = me[0].id as string;
+    }
+
+    const others = await othersIn(matchId, meId, browserId);
 
     return NextResponse.json({
       token,
       browserId,
-      you: { id: me[0].id, name, contact },
+      you: { id: meId, name, contact },
       others,
       matched: others.length > 0,
     });
