@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { hashToken } from '@/lib/codes';
+import { browserKey, othersIn } from '@/lib/people';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,31 +17,30 @@ export async function GET(req: Request) {
 
   const sql = db();
   const me = await sql`
-    select id, match_id, name from people where token_hash = ${hashToken(token)} limit 1
+    select id, match_id, name, browser_id from people where token_hash = ${hashToken(token)} limit 1
   `;
   if (!me.length) {
     return NextResponse.json({ error: 'That session is gone. Enter your code again.' }, { status: 404 });
   }
   const row: any = me[0];
+  const key = browserKey(row);
 
-  const others = await sql`
-    select id, name, contact from people
-    where match_id = ${row.match_id} and id <> ${row.id}
-    order by created_at asc
-    limit 50
-  `;
+  const others = await othersIn(row.match_id, row.id, key);
 
+  // Messages written from this same browser are yours, not your twin's.
   const messages = await sql`
-    select id, person_id, body, created_at from messages
-    where match_id = ${row.match_id} and id > ${since}
-    order by id asc
+    select m.id, m.person_id, m.body, m.created_at from messages m
+    join people p on p.id = m.person_id
+    where m.match_id = ${row.match_id} and m.id > ${since}
+      and coalesce(p.browser_id, '') <> ${key}
+    order by m.id asc
     limit 200
   `;
 
   return NextResponse.json({
     you: { id: row.id, name: row.name },
     matched: others.length > 0,
-    others: others.map((r: any) => ({ id: r.id, name: r.name, contact: r.contact })),
+    others,
     messages: messages.map((m: any) => ({
       id: Number(m.id),
       personId: m.person_id,
