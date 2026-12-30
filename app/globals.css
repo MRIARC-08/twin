@@ -712,3 +712,263 @@ form.say button:disabled {
   margin: 0;
   padding: 0 18px 12px;
 }
+
+/* ---------- who is in the room ---------- */
+
+.room-head .twin {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.room-head .ident {
+  min-width: 0;
+}
+
+/* Snapchat's stacked circles: initials, overlapping, ringed in the page colour so
+   the overlap reads without a border. */
+.stack {
+  display: flex;
+  align-items: center;
+  padding: 7px 0;
+  margin: -7px 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  flex: 0 0 auto;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.stack:focus {
+  outline: none;
+}
+
+/* A keyboard focus ring, quiet enough to belong on the page. */
+.stack:focus-visible,
+.room-head .members-link:focus-visible {
+  outline: 1px solid #3a3a3d;
+  outline-offset: 3px;
+  border-radius: 999px;
+}
+
+.stack .av {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #1b1b1e;
+  box-shadow: 0 0 0 1.5px #0b0b0c;
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0;
+  color: #b4b4b8;
+  flex: 0 0 auto;
+}
+
+.stack .av + .av {
+  margin-left: -8px;
+}
+
+.stack .av.more {
+  color: #6a6a6e;
+  font-size: 7.5px;
+}
+
+.room-head .name {
+  min-width: 0;
+}
+
+.room-head .name .txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.room-head .members-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #5a5a5d;
+  cursor: pointer;
+}
+
+.room-head .members-link:hover {
+  color: #8a8a8a;
+}
+
+/* The member list, a sheet over the room. */
+.sheet-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.sheet-wrap .scrim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(7, 7, 8, 0.62);
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.sheet {
+  position: relative;
+  width: 100%;
+  max-width: 600px;
+  margin: 0 auto;
+  background: #101012;
+  border-top: 1px solid #1d1d20;
+  border-radius: 18px 18px 0 0;
+  padding: 15px 18px 24px;
+  max-height: 74dvh;
+  overflow-y: auto;
+  animation: sheet-up 0.2s ease-out;
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(16px);
+    opacity: 0.5;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet {
+    animation: none;
+  }
+}
+
+.sheet-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 0 4px;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #3a3a3d;
+}
+
+.sheet-head .linkish {
+  margin: 0;
+  font-size: 8.5px;
+  letter-spacing: 0.18em;
+}
+
+.members {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.members li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 0;
+  border-bottom: 1px solid #17171a;
+}
+
+.members li:last-child {
+  border-bottom: 0;
+  padding-bottom: 4px;
+}
+
+.members .av {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #1b1b1e;
+  border: 1px solid #26262a;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: #b4b4b8;
+  flex: 0 0 auto;
+}
+
+.members .body {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.members .nm {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 4px;
+  font-size: 14.5px;
+  color: #e6e6e7;
+  min-width: 0;
+}
+
+.members .nm .txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.members .tag {
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #55555a;
+  flex: 0 0 auto;
+}
+
+.members .presence {
+  width: 5px;
+  height: 5px;
+}
+
+.members .ct {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.members .ct code {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.01em;
+  color: #7c7c80;
+  word-break: break-all;
+}
+
+.members .copy {
+  flex: 0 0 auto;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: #5a5a5d;
+}
+
+/* The line under the name field, when the name in it was ours to begin with. */
+.field .hint {
+  display: block;
+  margin-top: 8px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #3d3d40;
+}

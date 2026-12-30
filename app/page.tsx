@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { generatedName } from '@/lib/names';
 
 type Person = { id: string; name: string; contact: string };
 type Status = {
@@ -12,6 +13,7 @@ type Status = {
 
 const TOKEN_KEY = 'twin.token';
 const CODE_KEY = 'twin.code';
+const NAME_KEY = 'twin.name';
 const TOKENS_KEY = 'twin.tokens';
 const BROWSER_KEY = 'twin.browser';
 const ID_COOKIE = 'twin_id';
@@ -258,6 +260,7 @@ export default function Page() {
   const [token, setToken] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
+  const [suggested, setSuggested] = useState('');
   const [contact, setContact] = useState('');
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState('');
@@ -272,6 +275,13 @@ export default function Page() {
       window.localStorage.removeItem(CODE_KEY);
     }
     setCode(window.localStorage.getItem(CODE_KEY) ?? '');
+    // A name field that is already filled in, the way Snapchat hands you one: the
+    // last name this browser joined under, or a fresh two-word one to accept or type
+    // over. Set after mount so the server's render and the browser's agree.
+    const held = window.localStorage.getItem(NAME_KEY) ?? '';
+    const offer = generatedName();
+    setSuggested(offer);
+    setName(held || offer);
     const saved = window.localStorage.getItem(TOKEN_KEY);
     if (saved) setToken(saved);
     // Read the identity and the tokens on load and write every copy back, so a store
@@ -346,6 +356,7 @@ export default function Page() {
         body: JSON.stringify({
           code,
           name,
+          suggestedName: suggested,
           contact,
           browserId: id,
           token: tokens[codeKey(code)] ?? '',
@@ -358,6 +369,13 @@ export default function Page() {
       }
       window.localStorage.setItem(TOKEN_KEY, data.token);
       window.localStorage.setItem(CODE_KEY, typeof data.code === 'string' ? data.code : codeKey(code));
+      // The name actually stored, which may be a generated one if the field was left
+      // blank. Kept so the next visit offers the same person rather than a new name.
+      const stored = typeof data.you?.name === 'string' ? data.you.name : '';
+      if (stored) {
+        window.localStorage.setItem(NAME_KEY, stored);
+        setName(stored);
+      }
       await rememberTokenFor(code, data.token);
       if (typeof data.code === 'string') await rememberTokenFor(data.code, data.token);
       if (typeof data.browserId === 'string') spreadId(data.browserId);
@@ -425,6 +443,9 @@ export default function Page() {
                 placeholder="So they know who you are"
                 maxLength={40}
               />
+              {name === suggested && (
+                <small className="hint">we picked one for you &middot; type over it if you like</small>
+              )}
             </label>
 
             <label className="field">

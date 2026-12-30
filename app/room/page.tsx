@@ -2,15 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { initials } from '@/lib/names';
 
-type Person = { id: string; name: string; contact: string };
+type Person = { id: string; name: string; contact: string; present: boolean; typing: boolean };
 type Msg = { id: number; personId: string; body: string; at: string };
 type Status = {
-  you: { id: string; name: string };
+  you: { id: string; name: string; contact: string };
   matched: boolean;
   others: Person[];
   messages: Msg[];
   typing: boolean;
+  typingNames: string[];
   present: boolean;
 };
 
@@ -37,6 +39,9 @@ function group(messages: Msg[], youId: string | undefined): Group[] {
   return groups;
 }
 
+/** How many circles sit in the header before the count takes over. */
+const STACK = 3;
+
 export default function Room() {
   const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
@@ -44,7 +49,8 @@ export default function Room() {
   const [status, setStatus] = useState<Status | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [draft, setDraft] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState('');
+  const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
   const sinceRef = useRef(0);
   const logRef = useRef<HTMLDivElement | null>(null);
@@ -105,6 +111,16 @@ export default function Room() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages.length, status?.typing]);
 
+  // Escape closes the list, the way a sheet should.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
   /** Tell the other side someone is typing. At most once a second, whatever the keys. */
   function noteTyping() {
     if (!token) return;
@@ -145,13 +161,13 @@ export default function Room() {
     }
   }
 
-  async function copyContact(value: string) {
+  async function copyContact(id: string, value: string) {
     try {
       await navigator.clipboard.writeText(value);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
+      setCopied(id);
+      window.setTimeout(() => setCopied((current) => (current === id ? '' : current)), 1600);
     } catch {
-      setCopied(false);
+      setCopied('');
     }
   }
 
@@ -162,31 +178,73 @@ export default function Room() {
   }
 
   const others = status?.others ?? [];
-  const twin = others[0];
-  const nameFor = (personId: string) => others.find((o) => o.id === personId)?.name || 'your twin';
+  const you = status?.you;
+  const names = others.map((o) => o.name || 'someone');
+  // One other person: the header says who. More than one: it says who is first and
+  // how many more there are, because two generated names do not fit on one line. The
+  // faces carry the rest, and the line under the name opens the whole list.
+  const title = names.length === 0 ? 'your room' : names.length === 1 ? names[0] : `${names[0]} +${names.length - 1}`;
+  const stack = others.slice(0, STACK);
+  const more = others.length - stack.length;
+  const nameFor = (personId: string) => others.find((o) => o.id === personId)?.name || 'someone';
   const groups = group(messages, status?.you.id);
+  const inRoom = 1 + others.length;
 
   return (
     <div className="shell room">
       <div className="room-head">
         <div className="twin">
-          <p className="name">
-            {twin ? (others.length > 1 ? `${twin.name || 'Your twin'} +${others.length - 1}` : twin.name || 'Your twin') : 'Your twin'}
-            <span
-              className={status?.present ? 'presence on' : 'presence'}
-              aria-label={status?.present ? 'here now' : 'not here'}
-            />
-          </p>
-          <div className="contact">
-            {twin?.contact ? (
-              <>
-                <code>{twin.contact}</code>
-                <button className="copy" type="button" onClick={() => copyContact(twin.contact)}>
-                  {copied ? 'copied' : 'copy'}
-                </button>
-              </>
+          {stack.length > 0 && (
+            <button
+              className="stack"
+              type="button"
+              onClick={() => setOpen(true)}
+              aria-label={`${inRoom} in this room`}
+              aria-expanded={open}
+              aria-haspopup="dialog"
+            >
+              {stack.map((p) => (
+                <span className="av" key={p.id} aria-hidden="true">
+                  {initials(p.name)}
+                </span>
+              ))}
+              {more > 0 && (
+                <span className="av more" aria-hidden="true">
+                  +{more}
+                </span>
+              )}
+            </button>
+          )}
+
+          <div className="ident">
+            <p className="name">
+              <span className="txt">{title}</span>
+              <span
+                className={status?.present ? 'presence on' : 'presence'}
+                aria-label={status?.present ? 'here now' : 'not here'}
+              />
+            </p>
+            {others.length === 1 ? (
+              <div className="contact">
+                {others[0].contact ? (
+                  <>
+                    <code>{others[0].contact}</code>
+                    <button
+                      className="copy"
+                      type="button"
+                      onClick={() => copyContact(others[0].id, others[0].contact)}
+                    >
+                      {copied === others[0].id ? 'copied' : 'copy'}
+                    </button>
+                  </>
+                ) : (
+                  <code>no contact given</code>
+                )}
+              </div>
             ) : (
-              <code>no contact left</code>
+              <button className="members-link" type="button" onClick={() => setOpen(true)}>
+                {inRoom} in this room
+              </button>
             )}
           </div>
         </div>
@@ -205,7 +263,7 @@ export default function Room() {
 
         {groups.map((g) => (
           <div className={g.mine ? 'grp me' : 'grp them'} key={g.items[0].id}>
-            {!g.mine && <p className="who">{nameFor(g.personId)}</p>}
+            {!g.mine && others.length > 1 && <p className="who">{nameFor(g.personId)}</p>}
             {g.items.map((m) => (
               <div className={g.mine ? 'msg mine' : 'msg'} key={m.id}>
                 <p className="tx">{m.body}</p>
@@ -217,6 +275,9 @@ export default function Room() {
 
         {status?.typing && (
           <div className="grp them">
+            {others.length > 1 && status.typingNames.length > 0 && (
+              <p className="who">{status.typingNames.join(', ')}</p>
+            )}
             <div className="msg typing" aria-label="typing">
               <i />
               <i />
@@ -246,6 +307,76 @@ export default function Room() {
       </form>
 
       {error && <p className="error room-error">{error}</p>}
+
+      {open && (
+        <div className="sheet-wrap">
+          <button className="scrim" type="button" aria-label="Close" onClick={() => setOpen(false)} />
+          <div className="sheet" role="dialog" aria-modal="true" aria-label="Everyone in this room">
+            <p className="sheet-head">
+              <span>in this room</span>
+              <button className="linkish" type="button" onClick={() => setOpen(false)}>
+                close
+              </button>
+            </p>
+            <ul className="members">
+              {you && (
+                <li key={you.id}>
+                  <span className="av" aria-hidden="true">
+                    {initials(you.name)}
+                  </span>
+                  <div className="body">
+                    <p className="nm">
+                      <span className="txt">{you.name || 'someone'}</span>
+                      <span className="tag">you</span>
+                      <span className="presence on" aria-label="here now" />
+                    </p>
+                    <div className="ct">
+                      {you.contact ? (
+                        <>
+                          <code>{you.contact}</code>
+                          <button className="copy" type="button" onClick={() => copyContact(you.id, you.contact)}>
+                            {copied === you.id ? 'copied' : 'copy'}
+                          </button>
+                        </>
+                      ) : (
+                        <code>no contact given</code>
+                      )}
+                    </div>
+                  </div>
+                </li>
+              )}
+              {others.map((p) => (
+                <li key={p.id}>
+                  <span className="av" aria-hidden="true">
+                    {initials(p.name)}
+                  </span>
+                  <div className="body">
+                    <p className="nm">
+                      <span className="txt">{p.name || 'someone'}</span>
+                      <span
+                        className={p.present ? 'presence on' : 'presence'}
+                        aria-label={p.present ? 'here now' : 'not here'}
+                      />
+                    </p>
+                    <div className="ct">
+                      {p.contact ? (
+                        <>
+                          <code>{p.contact}</code>
+                          <button className="copy" type="button" onClick={() => copyContact(p.id, p.contact)}>
+                            {copied === p.id ? 'copied' : 'copy'}
+                          </button>
+                        </>
+                      ) : (
+                        <code>no contact given</code>
+                      )}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

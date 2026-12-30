@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { hashToken } from '@/lib/codes';
-import { activityIn, browserKey, othersIn } from '@/lib/people';
+import { browserKey, othersIn } from '@/lib/people';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,7 +17,7 @@ export async function GET(req: Request) {
 
   const sql = db();
   const me = await sql`
-    select id, match_id, name, browser_id from people where token_hash = ${hashToken(token)} limit 1
+    select id, match_id, name, contact, browser_id from people where token_hash = ${hashToken(token)} limit 1
   `;
   if (!me.length) {
     return NextResponse.json({ error: 'That session is gone. Enter your code again.' }, { status: 404 });
@@ -34,7 +34,6 @@ export async function GET(req: Request) {
   `;
 
   const others = await othersIn(row.match_id, row.id, key);
-  const activity = await activityIn(row.match_id, row.id, key);
 
   const messages = await sql`
     select m.id, m.person_id, m.body, m.created_at, p.browser_id from messages m
@@ -45,11 +44,20 @@ export async function GET(req: Request) {
   `;
 
   return NextResponse.json({
-    you: { id: row.id, name: row.name },
+    you: { id: row.id, name: row.name, contact: row.contact ?? '' },
     matched: others.length > 0,
-    others,
-    typing: activity.typing,
-    present: activity.present,
+    // Each person carries their own presence and typing state, so a room with more
+    // than one other person can say who is here and who is writing.
+    others: others.map((o) => ({
+      id: o.id,
+      name: o.name,
+      contact: o.contact,
+      present: o.present,
+      typing: o.typing,
+    })),
+    typing: others.some((o) => o.typing),
+    typingNames: others.filter((o) => o.typing).map((o) => o.name),
+    present: others.some((o) => o.present),
     messages: messages.map((m: any) => ({
       id: Number(m.id),
       // Anything written from this browser is yours, so it is labelled as yours

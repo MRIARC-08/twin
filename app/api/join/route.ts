@@ -10,7 +10,7 @@ import {
   newToken,
   normalizeCode,
 } from '@/lib/codes';
-import { cleanBrowserId, newBrowserId, othersIn } from '@/lib/people';
+import { cleanBrowserId, nameFor, newBrowserId, othersIn } from '@/lib/people';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,7 +33,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'That code looks short. Paste the whole thing.' }, { status: 400 });
   }
 
-  const name = cleanText(body?.name, 40);
+  const submitted = cleanText(body?.name, 40);
+  // What the field held when the form opened. A name still equal to it was accepted
+  // rather than typed, so it is ours to make unique within the match; anything else
+  // is the person's own and is kept as typed.
+  const suggested = cleanText(body?.suggestedName, 40);
+  const accepted = submitted !== '' && suggested !== '' && submitted.toLowerCase() === suggested.toLowerCase();
   const contact = cleanText(body?.contact, 120);
   // The browser's own id, so the same browser joining twice stays one person.
   const browserId = cleanBrowserId(body?.browserId) || newBrowserId();
@@ -95,10 +100,27 @@ export async function POST(req: Request) {
     if (reuseId) {
       // A row with no browser id yet is this browser's row: it gets the id now, so
       // the next visit is recognised without needing the token again. A field left
-      // blank on a rejoin keeps whatever the row already said.
+      // blank on a rejoin keeps whatever the row already said, and so does a
+      // suggestion accepted untouched: a name already stored here is not replaced by
+      // a fresh one just because this visit's form offered it.
+      const current = await sql`select name from people where id = ${reuseId} limit 1`;
+      const held = String((current as any[])[0]?.name ?? '').trim();
+      let name: string;
+      if (!submitted) {
+        // Nothing in the field: keep the name this row already has, or give it one.
+        name = held || (await nameFor(matchId, reuseId, '', true));
+      } else if (accepted && held) {
+        // A suggestion accepted untouched does not rename a person who already has a name.
+        name = held;
+      } else if (accepted) {
+        name = await nameFor(matchId, reuseId, submitted, true);
+      } else {
+        // Typed by hand: their name, kept exactly.
+        name = submitted;
+      }
       const updated = await sql`
         update people
-        set name = case when ${name} <> '' then ${name} else name end,
+        set name = ${name},
             contact = case when ${contact} <> '' then ${contact} else contact end,
             browser_id = coalesce(browser_id, ${browserId}),
             token_hash = ${hashToken(token)}
@@ -107,6 +129,9 @@ export async function POST(req: Request) {
       `;
       me = updated[0];
     } else {
+      // Nobody joins without a name: a blank field becomes a generated one, made
+      // unique within this match so two blank fields are never two same-named people.
+      const name = await nameFor(matchId, null, submitted, accepted || submitted === '');
       const inserted = await sql`
         insert into people (match_id, name, contact, token_hash, browser_id)
         values (${matchId}, ${name}, ${contact}, ${hashToken(token)}, ${browserId})
