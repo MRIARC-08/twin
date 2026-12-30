@@ -972,3 +972,205 @@ form.say button:disabled {
   text-transform: uppercase;
   color: #3d3d40;
 }
+
+/* ---------- what a message can do: edit, delete, tag ---------- */
+
+/* The timestamp line inside a bubble: what the message is, then when. */
+.room .msg .meta {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding-bottom: 1px;
+  flex: 0 0 auto;
+}
+
+.room .msg .ed,
+.room .msg .for-you {
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.room .msg .ed {
+  color: #5e5e62;
+}
+
+/* The one colour again, doing the one job it has here: this one was aimed at you. */
+.room .msg .for-you {
+  color: #23a55a;
+}
+
+/* Quiet until you go near it, then still quiet. */
+.room .msg .more {
+  flex: 0 0 auto;
+  align-self: center;
+  background: none;
+  border: 0;
+  margin: 0 -3px 0 -2px;
+  padding: 2px 3px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: #45454a;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.room .msg:hover .more,
+.room .msg .more:focus-visible {
+  color: #8f8f92;
+}
+
+.room .msg .more:focus {
+  outline: none;
+}
+
+/* A name tagged in the text. Plain for everyone else, green-underlined for you. */
+.room .msg .mention {
+  background: none;
+  color: #ededed;
+  border-bottom: 1px solid #34343a;
+  padding-bottom: 1px;
+}
+
+.room .msg .mention.mine {
+  color: #f4f4f5;
+  border-bottom-color: rgba(35, 165, 90, 0.65);
+}
+
+/* A message withdrawn from the room: the gap stays, the words do not. */
+.room .msg.gone {
+  background: #131315;
+  border: 1px solid #1d1d20;
+}
+
+.room .msg .tx.gone {
+  font-style: italic;
+  color: #6b6b6f;
+}
+
+/* The bar over the composer while a message is being edited. */
+.room .editing,
+.room .tagbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  padding: 9px 18px 0;
+  min-width: 0;
+}
+
+.room .editing .lbl,
+.room .tagbar .lbl {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #23a55a;
+  flex: 0 0 auto;
+}
+
+.room .tagbar .lbl {
+  color: #4b4b4d;
+}
+
+.room .editing .txt {
+  margin: 0;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: #8a8a8a;
+}
+
+.room .editing .linkish {
+  margin: 0;
+  font-size: 8.5px;
+  letter-spacing: 0.18em;
+  flex: 0 0 auto;
+}
+
+.room .tagbar {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-bottom: 2px;
+}
+
+.room .tagbar .tagchip {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  color: #8a8a8a;
+  cursor: pointer;
+}
+
+.room .tagbar .tagchip:hover {
+  color: #ededed;
+}
+
+/* The action sheet on a single message. */
+.sheet.acts .quote {
+  margin: 10px 0 4px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: #8a8a8a;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.sheet .options {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.sheet .options li {
+  border-top: 1px solid #17171a;
+}
+
+.sheet .options button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 14px 2px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #d8d8d9;
+  cursor: pointer;
+}
+
+.sheet .options button:hover {
+  color: #ffffff;
+}
+
+.sheet .options button.danger {
+  color: #b06a6a;
+}
+
+.sheet .options button.danger:hover {
+  color: var(--err);
+}
+
+.sheet .fine {
+  margin: 12px 0 0;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  line-height: 1.7;
+  color: #4b4b4d;
+}
