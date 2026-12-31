@@ -16,6 +16,9 @@ small chat opens so you can say hi.
   service. On an iPhone that only works once the site is added to the home screen.
 - Page loads are counted once per browser per day, keyed on the browser id that was
   already there, so a refresh is not a second visit.
+
+The push keys (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`) live in the Vercel project's
+environment, never in this repository.
 - Messages can be edited, deleted for you, or deleted for everyone. Nothing is ever removed
   from the database: an edit rewrites the body and stamps it, a delete for everyone marks the
   row and stops sending its text, and a delete for you is a row in `message_hides` that the
