@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { initials } from '@/lib/names';
+import { countVisit } from '@/lib/visits';
 
 type Person = { id: string; name: string; contact: string; present: boolean; typing: boolean };
 type Msg = {
@@ -103,6 +104,7 @@ export default function Room() {
 
   // The room opens on the session this browser already holds. No code, no name.
   useEffect(() => {
+    countVisit();
     const saved = window.localStorage.getItem(TOKEN_KEY);
     if (!saved) {
       router.replace('/');
@@ -111,6 +113,13 @@ export default function Room() {
     setCode(window.localStorage.getItem(CODE_KEY) ?? '');
     setToken(saved);
   }, [router]);
+
+  // The tab strip says who this room is with, so a glance at it is enough.
+  useEffect(() => {
+    const names = (status?.others ?? []).map((o) => o.name).filter(Boolean);
+    const next = names.length ? `${names.join(' + ')} \u00b7 twin` : 'twin';
+    if (document.title !== next) document.title = next;
+  }, [status]);
 
   const pull = useCallback(
     async (tk: string) => {
