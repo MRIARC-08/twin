@@ -11,6 +11,7 @@ import {
   normalizeCode,
 } from '@/lib/codes';
 import { cleanBrowserId, nameFor, newBrowserId, othersIn } from '@/lib/people';
+import { announceMatch } from '@/lib/push';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -146,6 +147,11 @@ export async function POST(req: Request) {
     if (me.browser_id && me.browser_id !== browserId) keys.push(me.browser_id as string);
 
     const others = await othersIn(matchId, me.id as string, keys);
+
+    // The other side may have closed the tab hours ago, and a push is the only way
+    // that person hears about this at all. It goes out before the response, so a
+    // browser that closes the page the moment it is told cannot cut it off.
+    if (others.length) await announceMatch(matchId, me.id as string, others.map((o) => o.id));
 
     return NextResponse.json({
       token,
