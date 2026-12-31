@@ -64,6 +64,30 @@ const statements = [
      ts timestamptz not null default now()
    )`,
   `create index if not exists throttle_idx on throttle (kind, key, ts)`,
+  // Told about a match once. The stamp is what stops a second push going out for the
+  // same match when somebody else joins the room later.
+  `alter table people add column if not exists notified_at timestamptz`,
+  // One row per browser that allowed notifications. A subscription the push service
+  // has forgotten is marked with failed_at rather than deleted.
+  `create table if not exists push_subs (
+     id bigserial primary key,
+     person_id uuid not null references people(id) on delete cascade,
+     endpoint text not null unique,
+     p256dh text not null,
+     auth text not null,
+     created_at timestamptz not null default now(),
+     failed_at timestamptz
+   )`,
+  `create index if not exists push_subs_person_idx on push_subs (person_id)`,
+  // One row per browser per day, so a refresh is not a visit. The browser id is
+  // hashed, and the day is the one the people using this live in.
+  `create table if not exists visits (
+     day date not null,
+     browser_hash text not null,
+     created_at timestamptz not null default now(),
+     primary key (day, browser_hash)
+   )`,
+  `create index if not exists visits_day_idx on visits (day)`,
 ];
 
 for (const statement of statements) {
